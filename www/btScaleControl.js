@@ -10,6 +10,14 @@ let isProgressorConnected = false;
 let panelExpanded = false;
 let isInitialized = false;
 
+// Measurement start-up and recovery
+const GATT_ATTEMPTS = 4;
+const GATT_RETRY_DELAY_MS = 250;
+const NO_DATA_TIMEOUT_MS = 2000;
+let lastSampleTime = 0;
+let watchdogTimer = null;
+let restartingMeasurement = false;
+
 // UI Control Functions
 function togglePanel() {
   const panel = document.getElementById("controlPanel");
@@ -146,6 +154,72 @@ function lipoVoltageToPercent(millivolts) {
   return 0;
 }
 
+// Android runs one Bluetooth (GATT) operation at a time, so an operation started while another
+// is in flight fails. Retrying after a short pause gets it through.
+async function withRetry(device, label, action) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await action();
+    } catch (error) {
+      if (attempt >= GATT_ATTEMPTS || !device.isConnected()) {
+        throw error;
+      }
+      console.warn(`${label} failed (attempt ${attempt}/${GATT_ATTEMPTS}), retrying:`, error.message);
+      await new Promise((resolve) => setTimeout(resolve, GATT_RETRY_DELAY_MS));
+    }
+  }
+}
+
+// grip-connect 0.8 starts notifications without waiting for them and calls our success callback
+// right away, so on Android the commands we send next fail while that operation is in flight.
+// Waiting for notifications here fixes it: Chrome queues this call behind the pending one.
+function enableNotifications(device) {
+  const rx = device.services
+    .find((service) => service.id === "progressor")
+    ?.characteristics.find((characteristic) => characteristic.id === "rx")?.characteristic;
+  if (!rx) {
+    throw new Error("Progressor notify characteristic not found");
+  }
+  return withRetry(device, "Enable notifications", () => rx.startNotifications());
+}
+
+async function startStream(device) {
+  console.log('Starting stream...');
+  await withRetry(device, "Start stream", () => device.stream());
+  lastSampleTime = Date.now();
+}
+
+function stopWatchdog() {
+  clearInterval(watchdogTimer);
+  watchdogTimer = null;
+}
+
+// Restarts the measurement when no data arrives although the Progressor is still connected
+function startWatchdog(device) {
+  stopWatchdog();
+  watchdogTimer = setInterval(async () => {
+    if (restartingMeasurement || !device.isConnected() || Date.now() - lastSampleTime < NO_DATA_TIMEOUT_MS) {
+      return;
+    }
+    console.warn(`No data from Progressor for ${NO_DATA_TIMEOUT_MS} ms, restarting measurement`);
+    restartingMeasurement = true;
+    try {
+      await enableNotifications(device);
+      await startStream(device);
+    } catch (error) {
+      console.error('Restarting measurement failed:', error);
+    } finally {
+      restartingMeasurement = false;
+      lastSampleTime = Date.now();
+    }
+  }, 1000);
+}
+
+function onConnectionLost() {
+  console.warn('Progressor connection lost');
+  disconnectProgressor();
+}
+
 async function connectProgressor() {
   try {
     console.log('Attempting to connect to Progressor...');
@@ -155,10 +229,13 @@ async function connectProgressor() {
     await progressor.connect(
       async () => {
         console.log('Progressor connected successfully');
+        const device = progressor;
+        device.bluetooth.addEventListener("gattserverdisconnected", onConnectionLost);
         updateConnectionStatus("connected");
         pullDetector.reset();
 
-        progressor.notify((massData) => {
+        device.notify((massData) => {
+          lastSampleTime = Date.now();
           currentWeight = parseFloat(massData.massTotal);
           //console.log('Weight received:', currentWeight, 'kg');
           updateWeightDisplay(massData.massTotal);
@@ -170,22 +247,36 @@ async function connectProgressor() {
           }
         });
 
-        // Get battery info
         try {
-          const battery = lipoVoltageToPercent(await progressor.battery());
-          const batteryElement = document.getElementById("batteryLevel");
-          if (batteryElement) {
-            batteryElement.textContent = battery + '%';
-          }
-          console.log('Battery level:', battery, '%');
-        } catch (e) {
-          console.error('Error getting battery level:', e);
-        }
+          await enableNotifications(device);
 
-        console.log('Performing tare...');
-        await progressor.tare();
-        console.log('Starting stream...');
-        await progressor.stream();
+          // Get battery info
+          try {
+            const millivolts = await withRetry(device, "Battery", () => device.battery());
+            if (millivolts !== undefined) {
+              const battery = lipoVoltageToPercent(millivolts);
+              const batteryElement = document.getElementById("batteryLevel");
+              if (batteryElement) {
+                batteryElement.textContent = battery + '%';
+              }
+              console.log('Battery level:', battery, '%');
+            }
+          } catch (e) {
+            console.error('Error getting battery level:', e);
+          }
+
+          console.log('Performing tare...');
+          device.tare();
+          await startStream(device);
+          startWatchdog(device);
+        } catch (error) {
+          // Without this the app would show "Connected" while no weight ever arrives
+          console.error('Starting measurement failed:', error);
+          if (device.isConnected()) {
+            disconnectProgressor();
+            alert("Could not start measuring: " + error.message + " Please connect again.");
+          }
+        }
       },
       (error) => {
         console.error('Connection failed:', error);
@@ -210,7 +301,9 @@ async function performTare() {
 }
 
 function disconnectProgressor() {
+  stopWatchdog();
   if (progressor) {
+    progressor.bluetooth?.removeEventListener("gattserverdisconnected", onConnectionLost);
     console.log('Disconnecting Progressor...');
     progressor.disconnect();
     progressor = null;
