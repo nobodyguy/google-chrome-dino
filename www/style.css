@@ -25,6 +25,16 @@ body {
   background: #f7f7f7;
 }
 
+/* Installed app (PWA): scale the game up to fill the screen, keeping its aspect ratio */
+@media (display-mode: fullscreen), (display-mode: standalone) {
+  #board {
+    width: 100vw;
+    height: 100vh;
+    object-fit: contain;
+    image-rendering: pixelated;
+  }
+}
+
 /* Flat Minimalistic Control Panel */
 .control-mini {
   position: fixed;
