@@ -1,10 +1,11 @@
 import { Progressor } from '@hangtime/grip-connect';
+import { PullDetector } from './pullDetector';
 
 // Progressor Control Variables
 let progressor = null;
 let currentWeight = 0;
 let jumpThreshold = 5;
-let lastJumpTime = 0;
+const pullDetector = new PullDetector();
 let isProgressorConnected = false;
 let panelExpanded = false;
 let isInitialized = false;
@@ -155,19 +156,17 @@ async function connectProgressor() {
       async () => {
         console.log('Progressor connected successfully');
         updateConnectionStatus("connected");
+        pullDetector.reset();
 
         progressor.notify((massData) => {
           currentWeight = parseFloat(massData.massTotal);
           //console.log('Weight received:', currentWeight, 'kg');
           updateWeightDisplay(massData.massTotal);
 
-          if (
-            currentWeight >= jumpThreshold &&
-            Date.now() - lastJumpTime > 300
-          ) {
+          // Only a new pull jumps: holding stays one jump, release and pull again to double jump
+          if (pullDetector.update(currentWeight, jumpThreshold)) {
             console.log('Triggering jump - weight:', currentWeight, 'threshold:', jumpThreshold);
             triggerProgressorJump();
-            lastJumpTime = Date.now();
           }
         });
 

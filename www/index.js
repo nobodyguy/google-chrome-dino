@@ -19,10 +19,13 @@ if (screen.width < COLUMNS) {
 }
 
 const DINO_INITIAL_TRUST = new Velocity(-11, 0);
+// Slightly weaker than the first jump so a double jump from the apex still stays on screen
+const DINO_DOUBLE_JUMP_TRUST = new Velocity(-10, 0);
+const DINO_MAX_JUMPS = 2;
 const ENVIRONMENT_GRAVITY = new Velocity(-0.6, 0);
 const DINO_FLOOR_INITIAL_POSITION = new Position(200, 10);
 let dino_current_trust = new Velocity(0, 0);
-let dino_ready_to_jump = true;
+let dino_jumps_used = 0;
 let game_over = null;
 let is_first_time = true;
 let game_score = null;
@@ -92,6 +95,8 @@ function initialize() {
     cumulative_velocity = new Velocity(0, 0);
     game_over = false;
     game_score = 0;
+    dino_jumps_used = 0;
+    dino_current_trust = new Velocity(0, 0);
     game_hi_score = localStorage.getItem("project.github.chrome_dino.high_score") || 0;
     canvas.height = ROWS;
     canvas.width = COLUMNS;
@@ -107,9 +112,9 @@ function initialize() {
             return;
         }
 
-        if (dino_ready_to_jump) {
-            dino_ready_to_jump = false;
-            dino_current_trust = DINO_INITIAL_TRUST.clone();
+        if (dino_jumps_used < DINO_MAX_JUMPS) {
+            dino_current_trust = (dino_jumps_used == 0 ? DINO_INITIAL_TRUST : DINO_DOUBLE_JUMP_TRUST).clone();
+            dino_jumps_used++;
         }
     };
 }
@@ -209,7 +214,7 @@ function event_loop() {
 
             // A special case for dino jump. It's leg should be in standing position while jump
             // Yes, this can be done much better but I am lazy :-)
-            if (!dino_ready_to_jump && index == 1 && i == 0) {
+            if (dino_jumps_used > 0 && index == 1 && i == 0) {
                 CHARACTER_LAYOUT = dino_layout.stand;
             }
             // ******
@@ -257,7 +262,7 @@ function event_loop() {
 
     if (dino_character.get_position().get()[0] > DINO_FLOOR_INITIAL_POSITION.get()[0]) {
         dino_character.set_position(DINO_FLOOR_INITIAL_POSITION.clone());
-        dino_ready_to_jump = true;
+        dino_jumps_used = 0;
     }
 
     dino_current_trust.sub(ENVIRONMENT_GRAVITY);
