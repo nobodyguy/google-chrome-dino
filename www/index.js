@@ -2,6 +2,7 @@ import { AllocatorCharacterArray, Character, CharacterAllocator, CharacterMeta }
 import { dino_layout, stone_layout, themes, cloud_layout, pit_layout, bird_layout, cactus_layout, retry_layout, star_layout } from "./layouts";
 import { applyVelocityToPosition, isCollided, Position, Velocity } from "./physics";
 import { initBtScaleControl } from "./btScaleControl";
+import { keepScreenAwake } from "./wakeLock";
 
 const canvas = document.getElementById("board");
 const canvas_ctx = canvas.getContext('2d');
@@ -310,6 +311,8 @@ function main() {
 document.fonts.load('1rem "Arcade"').then(() => {
     main();
 });
+
+keepScreenAwake();
 
 // Offline support and installability (PWA)
 if ('serviceWorker' in navigator) {
