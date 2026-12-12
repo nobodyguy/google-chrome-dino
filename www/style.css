@@ -17,22 +17,19 @@ body {
   justify-content: center;
   align-items: center;
   height: 100vh;
+  height: 100dvh;
   width: 100vw;
 }
 
+/* The canvas fills the window; index.js sizes it to the window's aspect ratio */
 #board {
+  display: block;
   border: none;
   background: #f7f7f7;
-}
-
-/* Installed app (PWA): scale the game up to fill the screen, keeping its aspect ratio */
-@media (display-mode: fullscreen), (display-mode: standalone) {
-  #board {
-    width: 100vw;
-    height: 100vh;
-    object-fit: contain;
-    image-rendering: pixelated;
-  }
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  object-fit: contain;
 }
 
 /* Flat Minimalistic Control Panel */

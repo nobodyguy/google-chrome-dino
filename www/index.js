@@ -7,7 +7,7 @@ const canvas = document.getElementById("board");
 const canvas_ctx = canvas.getContext('2d');
 
 const CELL_SIZE = 2;
-const ROWS = 300;
+const ROWS = 300; // height of the playfield
 let COLUMNS = 1000;
 const FLOOR_VELOCITY = new Velocity(0, -7);
 let CACTUS_MIN_GAP = 20;
@@ -17,6 +17,28 @@ if (screen.width < COLUMNS) {
     FLOOR_VELOCITY.add(new Velocity(0, 2));
     CACTUS_MIN_GAP = 50;
 }
+
+// The canvas fills the whole window: COLUMNS wide and as tall as the window's aspect ratio needs.
+// The playfield keeps its ROWS height; the extra height becomes sky above it and ground below it,
+// so the game only gets bigger and plays exactly the same.
+let playfield_top = 0;
+let canvas_fit_pending = false;
+
+function fit_canvas_to_window() {
+    canvas_fit_pending = false;
+    canvas.width = COLUMNS;
+    canvas.height = Math.max(ROWS, Math.round(COLUMNS * window.innerHeight / window.innerWidth));
+    playfield_top = Math.round((canvas.height - ROWS) * 0.75);
+
+    // Crisp pixels when scaled up; smooth scaling when shrunk, so the thin road line can't vanish
+    const scale = Math.min(window.innerWidth / canvas.width, window.innerHeight / canvas.height);
+    canvas.style.imageRendering = scale >= 1 ? 'pixelated' : 'auto';
+}
+
+// Resizing clears the canvas, so it is refitted at the start of the next frame
+window.addEventListener('resize', () => {
+    canvas_fit_pending = true;
+});
 
 const DINO_INITIAL_TRUST = new Velocity(-11, 0);
 // Slightly weaker than the first jump so a double jump from the apex still stays on screen
@@ -98,8 +120,7 @@ function initialize() {
     dino_jumps_used = 0;
     dino_current_trust = new Velocity(0, 0);
     game_hi_score = localStorage.getItem("project.github.chrome_dino.high_score") || 0;
-    canvas.height = ROWS;
-    canvas.width = COLUMNS;
+    fit_canvas_to_window();
 
     harmless_characters_pool = [];
     harmfull_characters_pool = [
@@ -120,12 +141,15 @@ function initialize() {
 }
 
 function paint_layout(character_layout, character_position) {
+    // Whole-pixel position: fractional positions blur cell edges into visible stripes when scaled up
+    const top = Math.round(character_position[0]);
+    const left = Math.round(character_position[1]);
     for (let j = 0; j < character_layout.length; j++) {
         for (let k = 0; k < character_layout[j].length; k++) {
             if (current_theme.layout[character_layout[j][k]]) {
                 canvas_ctx.fillStyle = current_theme.layout[character_layout[j][k]];
-                let x_pos = character_position[1] + (k * CELL_SIZE);
-                let y_pos = character_position[0] + (j * CELL_SIZE);
+                let x_pos = left + (k * CELL_SIZE);
+                let y_pos = top + (j * CELL_SIZE);
 
                 canvas_ctx.fillRect(x_pos, y_pos, CELL_SIZE, CELL_SIZE);
             }
@@ -150,9 +174,22 @@ function event_loop() {
         }
     }
 
+    if (canvas_fit_pending) {
+        fit_canvas_to_window();
+    }
+
+    canvas_ctx.setTransform(1, 0, 0, 1, 0, 0);
     canvas_ctx.clearRect(0, 0, canvas.width, canvas.height);
     canvas_ctx.fillStyle = current_theme.background;
     canvas_ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // score card update (top right corner of the screen)
+    canvas_ctx.font = "20px Arcade";
+    canvas_ctx.fillStyle = current_theme.score_text;
+    canvas_ctx.fillText(`H I     ${Math.floor(game_hi_score).toString().padStart(4, '0').split('').join(" ")}     ${game_score.toString().padStart(4, '0').split('').join(" ")}`, canvas.width - 200, 20);
+
+    // Everything below is drawn in playfield coordinates
+    canvas_ctx.setTransform(1, 0, 0, 1, 0, playfield_top);
     canvas_ctx.beginPath();
 
     // Road
@@ -160,11 +197,6 @@ function event_loop() {
         canvas_ctx.fillStyle = current_theme.road;
         canvas_ctx.fillRect(0, 232, canvas.width, CELL_SIZE * 0.2);
     }
-
-    // score card update
-    canvas_ctx.font = "20px Arcade";
-    canvas_ctx.fillStyle = current_theme.score_text;
-    canvas_ctx.fillText(`H I     ${Math.floor(game_hi_score).toString().padStart(4, '0').split('').join(" ")}     ${game_score.toString().padStart(4, '0').split('').join(" ")}`, canvas.width - 200, 20);
 
     // first time
     if (is_first_time) {
@@ -176,7 +208,7 @@ function event_loop() {
         canvas_ctx.textAlign = 'center';
         canvas_ctx.font = "25px Arcade";
         canvas_ctx.fillStyle = current_theme.info_text;
-        canvas_ctx.fillText("J     U     M     P             T     O             S     T     A     R     T", canvas.width / 2, (canvas.height / 2) - 50);
+        canvas_ctx.fillText("J     U     M     P             T     O             S     T     A     R     T", canvas.width / 2, (ROWS / 2) - 50);
         return;
     }
 
@@ -243,8 +275,8 @@ function event_loop() {
             canvas_ctx.textAlign = 'center';
             canvas_ctx.font = "25px Arcade";
             canvas_ctx.fillStyle = current_theme.info_text;
-            canvas_ctx.fillText("G     A     M     E             O     V     E     R", canvas.width / 2, (canvas.height / 2) - 50);
-            paint_layout(retry_layout, new Position((canvas.height / 2) - retry_layout.length, (canvas.width / 2) - retry_layout[0].length).get());
+            canvas_ctx.fillText("G     A     M     E             O     V     E     R", canvas.width / 2, (ROWS / 2) - 50);
+            paint_layout(retry_layout, new Position((ROWS / 2) - retry_layout.length, (canvas.width / 2) - retry_layout[0].length).get());
             paint_layout(dino_layout.dead, harmfull_characters_pool[0].get_position().get());
             game_over = Date.now();
 
