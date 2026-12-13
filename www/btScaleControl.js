@@ -55,14 +55,16 @@ function updateMiniStatus(status, weight) {
     return;
   }
 
-  miniStatus.textContent = status.toUpperCase();
-  miniWeight.textContent = weight + "kg";
+  setText(miniStatus, status.toUpperCase());
+  setText(miniWeight, weight + "kg");
+  controlMini.classList.toggle("connected", status === "connected");
+  controlMini.classList.toggle("connecting", status === "connecting");
+}
 
-  controlMini.className = "control-mini";
-  if (status === "connected") {
-    controlMini.classList.add("connected");
-  } else if (status === "connecting") {
-    controlMini.classList.add("connecting");
+// Writes only when the text changes: an unchanged value then costs the page nothing
+function setText(element, text) {
+  if (element.textContent !== text) {
+    element.textContent = text;
   }
 }
 
@@ -113,18 +115,36 @@ function updateWeightDisplay(weight) {
     return;
   }
 
-  weightDisplay.textContent = `${weight} kg`;
+  setText(weightDisplay, `${weight} kg`);
 
+  const kilograms = parseFloat(weight);
   updateMiniStatus(
     isProgressorConnected ? "connected" : "disconnected",
-    parseFloat(weight).toFixed(1)
+    isNaN(kilograms) ? "--" : kilograms.toFixed(1)
   );
 
-  if (parseFloat(weight) >= jumpThreshold) {
-    weightDisplay.classList.add("jumping");
-  } else {
-    weightDisplay.classList.remove("jumping");
+  weightDisplay.classList.toggle("jumping", kilograms >= jumpThreshold);
+}
+
+// The Progressor sends about 80 samples a second, more than the screen shows. Each one used to
+// rewrite the panel's text and classes while the game was drawing; now only the latest sample is
+// shown, once per frame.
+let weightFrame = 0;
+let latestWeight = "--";
+
+function scheduleWeightDisplay(weight) {
+  latestWeight = weight;
+  if (!weightFrame) {
+    weightFrame = requestAnimationFrame(() => {
+      weightFrame = 0;
+      updateWeightDisplay(latestWeight);
+    });
   }
+}
+
+function cancelWeightDisplay() {
+  cancelAnimationFrame(weightFrame);
+  weightFrame = 0;
 }
 
 function lipoVoltageToPercent(millivolts) {
@@ -198,6 +218,12 @@ function stopWatchdog() {
 function startWatchdog(device) {
   stopWatchdog();
   watchdogTimer = setInterval(async () => {
+    // grip-connect keeps every sample (about 80 a second) for its export functions, which this
+    // game never uses. Left alone, that list grows for as long as the game runs.
+    if (Array.isArray(device.downloadPackets)) {
+      device.downloadPackets.length = 0;
+    }
+
     if (restartingMeasurement || !device.isConnected() || Date.now() - lastSampleTime < NO_DATA_TIMEOUT_MS) {
       return;
     }
@@ -238,7 +264,7 @@ async function connectProgressor() {
           lastSampleTime = Date.now();
           currentWeight = parseFloat(massData.massTotal);
           //console.log('Weight received:', currentWeight, 'kg');
-          updateWeightDisplay(massData.massTotal);
+          scheduleWeightDisplay(massData.massTotal);
 
           // Only a new pull jumps: holding stays one jump, release and pull again to double jump
           if (pullDetector.update(currentWeight, jumpThreshold)) {
@@ -309,6 +335,7 @@ function disconnectProgressor() {
     progressor = null;
   }
   updateConnectionStatus("disconnected");
+  cancelWeightDisplay();
   updateWeightDisplay("--");
   const batteryElement = document.getElementById("batteryLevel");
   if (batteryElement) {

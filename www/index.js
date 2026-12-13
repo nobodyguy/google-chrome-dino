@@ -141,21 +141,41 @@ function initialize() {
     };
 }
 
-function paint_layout(character_layout, character_position) {
-    // Whole-pixel position: fractional positions blur cell edges into visible stripes when scaled up
-    const top = Math.round(character_position[0]);
-    const left = Math.round(character_position[1]);
-    for (let j = 0; j < character_layout.length; j++) {
-        for (let k = 0; k < character_layout[j].length; k++) {
-            if (current_theme.layout[character_layout[j][k]]) {
-                canvas_ctx.fillStyle = current_theme.layout[character_layout[j][k]];
-                let x_pos = left + (k * CELL_SIZE);
-                let y_pos = top + (j * CELL_SIZE);
+// Each layout is drawn cell by cell only once per theme, into its own small canvas. Frames then
+// copy that canvas with one drawImage instead of a fillRect per cell: thousands of fillRect calls
+// a frame were most of the work of drawing it.
+const sprite_cache = new Map(); // layout -> Map(theme -> canvas)
 
-                canvas_ctx.fillRect(x_pos, y_pos, CELL_SIZE, CELL_SIZE);
+function get_sprite(character_layout) {
+    let sprites_by_theme = sprite_cache.get(character_layout);
+    if (!sprites_by_theme) {
+        sprites_by_theme = new Map();
+        sprite_cache.set(character_layout, sprites_by_theme);
+    }
+
+    let sprite = sprites_by_theme.get(current_theme);
+    if (!sprite) {
+        sprite = document.createElement('canvas');
+        sprite.width = Math.max(...character_layout.map(row => row.length)) * CELL_SIZE;
+        sprite.height = character_layout.length * CELL_SIZE;
+        const sprite_ctx = sprite.getContext('2d');
+        for (let j = 0; j < character_layout.length; j++) {
+            for (let k = 0; k < character_layout[j].length; k++) {
+                const color = current_theme.layout[character_layout[j][k]];
+                if (color) {
+                    sprite_ctx.fillStyle = color;
+                    sprite_ctx.fillRect(k * CELL_SIZE, j * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+                }
             }
         }
+        sprites_by_theme.set(current_theme, sprite);
     }
+    return sprite;
+}
+
+function paint_layout(character_layout, character_position) {
+    // Whole-pixel position: fractional positions blur cell edges into visible stripes when scaled up
+    canvas_ctx.drawImage(get_sprite(character_layout), Math.round(character_position[1]), Math.round(character_position[0]));
 }
 
 function event_loop() {
@@ -193,11 +213,10 @@ function event_loop() {
     canvas_ctx.setTransform(1, 0, 0, 1, 0, playfield_top);
     canvas_ctx.beginPath();
 
-    // Road
-    for (let i = 0; i < canvas.width; i++) {
-        canvas_ctx.fillStyle = current_theme.road;
-        canvas_ctx.fillRect(0, 232, canvas.width, CELL_SIZE * 0.2);
-    }
+    // Road: one solid 1 px line. It used to be a 0.4 px line drawn once per column (1000 times
+    // a frame); all those layers blended into the same solid line.
+    canvas_ctx.fillStyle = current_theme.road;
+    canvas_ctx.fillRect(0, 232, canvas.width, 1);
 
     // first time
     if (is_first_time) {
